@@ -15,7 +15,7 @@ Make sure `.env` contains the Gemini API key, Gmail OAuth credentials, Supabase 
 If the database schema has not been created yet, run `supabase/migrations/20261217135505_create_tables.sql` in the Supabase SQL Editor. Then load the knowledge base:
 
 ```bash
-uv run --locked python scripts/seed_knowledge_base.py
+uv run --locked python -m scripts.seed_knowledge_base
 ```
 
 If your terminal reports that an active `VIRTUAL_ENV` belongs to another project, run `deactivate` and use the `uv run` commands in this guide. `uv` will use this repository's `.venv`.

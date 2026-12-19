@@ -4,6 +4,7 @@ import re
 from pydantic_ai import Agent, ModelRetry, RunContext
 
 from app import db
+from app.ai.rules import promises_action
 from app.ai.schemas import AgentReply
 from app.config import settings
 
@@ -21,9 +22,12 @@ Steps:
 4. When the customer reports a problem with a paddle board or a shelf, fill in issue.
    Ask for the order number, the board size or model, and part numbers when they are missing.
    For a slow leak, explain the valve check unless the customer already did it.
-5. Never promise a refund, a shipment, a replacement, a date, or a call. A colleague arranges those.
+5. Answer routine questions about how to start an Amazon return using the returns-and-warranty policy.
+   Escalate requests for us to issue, approve, speed up, or check a refund. Do not treat a return-process
+   question as a refund request.
+6. Never promise a refund, a shipment, a replacement, a date, or a call. A colleague arranges those.
    Set promises_an_action to true if your reply promises one anyway.
-6. Set action to escalate when an escalation rule applies.
+7. Set action to escalate when an escalation rule applies.
 
 Reply rules:
 - Write in the language of the customer's latest message.
@@ -58,6 +62,11 @@ def check_reply(ctx: RunContext[None], output: AgentReply) -> AgentReply:
         raise ModelRetry("The reply is empty. Write the email, or set action to escalate.")
     if re.search(r"\b(AI|artificial intelligence|knowledge base)\b", output.reply, re.IGNORECASE):
         raise ModelRetry("Do not mention AI or the knowledge base in the reply.")
+    if promises_action(output.reply):
+        raise ModelRetry(
+            "Do not promise or imply that Harbor & Pine will ship, send, replace, refund, or arrange an action. "
+            "Ask for missing details without saying they will result in a shipment, or escalate instead."
+        )
     return output
 
 

@@ -4,9 +4,11 @@ from dataclasses import dataclass
 
 from pydantic_evals import Case, Dataset
 from pydantic_evals.evaluators import Evaluator, EvaluatorContext
+from pydantic_ai.exceptions import ModelUnavailableError
 
 from app.ai.decide import decide
 from app.config import settings
+from app.ai.rules import promises_action
 from app.ai.schemas import Decision
 from evals.golden_emails import GOLDEN_EMAILS
 
@@ -23,6 +25,12 @@ class ActionMatches(Evaluator):
         return ctx.output.action == ctx.expected_output["action"]
 
 
+@dataclass
+class NoActionPromises(Evaluator):
+    def evaluate(self, ctx: EvaluatorContext) -> bool:
+        return ctx.output.action == "escalate" or not promises_action(ctx.output.reply)
+
+
 _last_case_started = 0.0
 _default_case_delay = 24.0 if settings.classifier_model.startswith("google:") else 0.0
 _case_delay_seconds = max(
@@ -36,7 +44,14 @@ def run_pipeline(email: str) -> Decision:
     if wait > 0:
         time.sleep(wait)
     _last_case_started = time.monotonic()
-    return decide(email)
+    for attempt in range(3):
+        try:
+            return decide(email)
+        except ModelUnavailableError:
+            if attempt == 2:
+                raise
+            time.sleep(5 * (2**attempt))
+    raise AssertionError("unreachable")
 
 
 dataset = Dataset(
@@ -49,7 +64,7 @@ dataset = Dataset(
         )
         for case in GOLDEN_EMAILS
     ],
-    evaluators=[SectionMatches(), ActionMatches()],
+    evaluators=[SectionMatches(), ActionMatches(), NoActionPromises()],
 )
 
 if __name__ == "__main__":

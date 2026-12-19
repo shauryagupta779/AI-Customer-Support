@@ -61,7 +61,7 @@ Copy the printed client ID, client secret, and refresh token values into `.env`.
 Apply `supabase/migrations/20261217135505_create_tables.sql` to your Postgres database. Set `DATABASE_URL` in `.env` to a connection string that can reach that database, then load or refresh the Markdown knowledge base:
 
 ```bash
-uv run python scripts/seed_knowledge_base.py
+uv run --locked python -m scripts.seed_knowledge_base
 ```
 
 The seed script is an upsert, so it can be rerun after knowledge base edits. The Supabase config currently enables seeding from `supabase/seed.sql`, but that file is not present; use the Python seed script unless that configuration is completed.

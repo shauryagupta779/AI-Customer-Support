@@ -1,7 +1,21 @@
+import re
+
 from app.ai.schemas import Issue
 
 # Steps where the reply goes to the customer, because they have to check or send something first.
 CUSTOMER_STEPS = {"valve-check", "ask-details"}
+ACTION_PROMISE_RE = re.compile(
+    r"\bwe\s+(?:can|will|shall|are going to)\s+"
+    r"(?:ship|send|replace|refund|issue|approve|arrange|call|contact|deliver|dispatch|provide)\b"
+    r"|\bwe['’]ll\s+(?:ship|send|replace|refund|issue|approve|arrange|call|contact|deliver|dispatch|provide)\b"
+    r"|\bto get\b.{0,80}\b(?:sent|shipped|delivered|replaced|refunded)\b",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def promises_action(reply: str) -> bool:
+    """Detect direct or implied commitments the support agent must leave to a colleague."""
+    return ACTION_PROMISE_RE.search(reply) is not None
 
 
 def resolve_issue(issue: Issue) -> str:

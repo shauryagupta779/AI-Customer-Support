@@ -14,6 +14,16 @@ Sections:
 - shipping: delivery, tracking, and shipping of replacement parts
 - other: anything else
 
+Choose the section for the customer's main question or product issue:
+- A problem with a paddle board belongs in paddle-boards, even when the customer includes an order number
+  or the issue needs human help.
+- A problem with a shelf or bookcase belongs in shelving, even when the customer includes an order number
+  or the issue needs human help.
+- Choose returns-and-warranty when the customer is primarily asking to return an item, get a refund, or
+  asking a general warranty question. A refund request takes priority over the product section.
+- Choose shipping for delivery timing or tracking of a replacement part, not for a damaged product itself.
+- Choose other when no listed product or policy section covers the main question.
+
 Set needs_human to true when the customer:
 - is angry, threatens a bad review, or uses abusive language
 - asks for a refund, money back, or a chargeback

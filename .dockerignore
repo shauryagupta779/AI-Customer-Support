@@ -1,0 +1,12 @@
+.env
+.venv
+.git
+__pycache__
+*.py[cod]
+credentials.json
+node_modules
+evals
+playground
+scripts
+supabase
+uv.lock.backup

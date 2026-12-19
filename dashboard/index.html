@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Harbor &amp; Pine · Support</title>
+    <style>
+      :root { font: 15px/1.5 system-ui, sans-serif; color: #1d2925; background: #f4f6f3; }
+      * { box-sizing: border-box; }
+      body { margin: 0; }
+      header { display:flex; align-items:center; justify-content:space-between; padding:18px max(22px,calc((100vw - 1180px)/2)); background:#173b32; color:white; }
+      h1 { margin:0; font-size:19px; } main { max-width:1180px; margin:28px auto; padding:0 20px; }
+      nav { display:flex; gap:8px; border-bottom:1px solid #d8ded9; margin-bottom:20px; }
+      button { cursor:pointer; border:1px solid #c9d2cb; border-radius:7px; background:white; color:#20352e; padding:9px 13px; font:inherit; }
+      button.active, button.primary { background:#1d5948; color:white; border-color:#1d5948; }
+      button:disabled { opacity:.55; cursor:wait; }
+      .row { display:flex; gap:16px; align-items:center; margin:0 0 14px; }
+      .muted { color:#66736c; } .error { color:#a42f2f; white-space:pre-wrap; }
+      .panel { background:white; border:1px solid #e0e5e1; border-radius:10px; padding:16px; overflow:auto; }
+      table { width:100%; border-collapse:collapse; background:white; }
+      th,td { text-align:left; padding:10px 12px; border-bottom:1px solid #edf0ed; vertical-align:top; }
+      th { color:#64716a; font-size:12px; text-transform:uppercase; letter-spacing:.04em; }
+      .badge { display:inline-block; border-radius:20px; padding:2px 9px; background:#e9efea; }
+      .urgent { background:#f7e7dd; color:#873d20; }
+      .split { display:grid; grid-template-columns:minmax(0,1fr) minmax(300px,1fr); gap:18px; }
+      tr.clickable { cursor:pointer; } tr.clickable:hover { background:#f4f7f4; }
+      input,textarea { width:100%; border:1px solid #c9d2cb; border-radius:7px; padding:10px; font:inherit; }
+      textarea { min-height:320px; resize:vertical; font-family:ui-monospace,monospace; }
+      .stack { display:grid; gap:10px; } .message { padding:11px; border-radius:8px; white-space:pre-wrap; overflow-wrap:anywhere; }
+      .message.in { background:#f1f4f1; margin-right:28px; } .message.out { background:#e4f0e9; margin-left:28px; }
+      .entry { display:block; width:100%; text-align:left; border:0; } .entries { max-height:65vh; overflow:auto; }
+      @media(max-width:760px) { .split { grid-template-columns:1fr; } main { margin-top:18px; } }
+    </style>
+  </head>
+  <body>
+    <header><h1>Harbor &amp; Pine · Support</h1><button id="logout" hidden>Log out</button></header>
+    <main><div id="app"><p class="muted">Loading…</p></div></main>
+    <script>
+      const app = document.querySelector('#app');
+      const key = 'support-dashboard-login';
+      let login = sessionStorage.getItem(key);
+      let tab = 'events';
+      const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+      const date = v => v ? new Date(v).toLocaleString() : '';
+      async function api(path, init={}) {
+        const r = await fetch('/api'+path, { ...init, headers: { 'Content-Type':'application/json', Authorization:'Basic '+(login||''), ...(init.headers||{}) } });
+        if (r.status === 401) { sessionStorage.removeItem(key); login=null; showLogin('Login expired or incorrect.'); throw Error('Login required'); }
+        if (!r.ok) throw Error(await r.text());
+        return r.json();
+      }
+      function showLogin(message='') {
+        document.querySelector('#logout').hidden=true;
+        app.innerHTML=`<section class="panel" style="max-width:420px;margin:8vh auto"><h2>Sign in</h2><form id="login" class="stack"><label>Username<input name="username" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><button class="primary">Log in</button><div class="error">${esc(message)}</div></form></section>`;
+        document.querySelector('#login').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.currentTarget);login=btoa(`${f.get('username')}:${f.get('password')}`);try{await api('/login');sessionStorage.setItem(key,login);render()}catch{login=null;sessionStorage.removeItem(key)}};
+      }
+      function shell(content) {
+        document.querySelector('#logout').hidden=false;
+        app.innerHTML=`<nav>${[['events','Events'],['tickets','Tickets'],['knowledge-base','Knowledge base']].map(([id,label])=>`<button data-tab="${id}" class="${tab===id?'active':''}">${label}</button>`).join('')}</nav>${content}<p id="error" class="error"></p>`;
+        app.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;render()});
+        document.querySelector('#logout').onclick=()=>{sessionStorage.removeItem(key);login=null;showLogin()};
+      }
+      const badge = status => `<span class="badge ${['failed','escalated'].includes(status)?'urgent':''}">${esc(status)}</span>`;
+      async function events() {
+        const rows=await api('/events'); shell(`<div class="row"><button id="poll" class="primary">Check inbox now</button><span class="muted">Most recent 100 processing events</span></div><div class="panel"><table><thead><tr><th>ID</th><th>Status</th><th>Attempts</th><th>Error</th><th>Created</th></tr></thead><tbody>${rows.map(x=>`<tr><td>${x.id}</td><td>${badge(x.status)}</td><td>${x.attempts}</td><td>${esc(x.error)}</td><td>${date(x.created_at)}</td></tr>`).join('')||'<tr><td colspan="5" class="muted">No events yet</td></tr>'}</tbody></table></div>`);
+        app.querySelector('#poll').onclick=async e=>{e.currentTarget.disabled=true;e.currentTarget.textContent='Checking…';try{await api('/poll',{method:'POST'});await events()}catch(err){showError(err)}};
+      }
+      async function tickets() {
+        const rows=await api('/tickets'); shell(`<div class="split"><div class="panel"><table><thead><tr><th>Subject / customer</th><th>Category</th><th>Status</th></tr></thead><tbody>${rows.map(x=>`<tr class="clickable" data-id="${x.id}"><td>${esc(x.subject)}<br><span class="muted">${esc(x.customer_email)}</span></td><td>${esc(x.category)}</td><td>${badge(x.status)}</td></tr>`).join('')||'<tr><td colspan="3" class="muted">No tickets yet</td></tr>'}</tbody></table></div><section id="conversation" class="panel muted">Select a ticket to read the conversation.</section></div>`);
+        app.querySelectorAll('[data-id]').forEach(row=>row.onclick=async()=>{try{const id=row.dataset.id;const [ticket]=rows.filter(x=>String(x.id)===id);const messages=await api(`/tickets/${id}/messages`);const box=app.querySelector('#conversation');box.classList.remove('muted');box.innerHTML=`<h2>${esc(ticket.subject)}</h2>${ticket.proposed_action?`<p><b>Proposed action:</b> ${esc(ticket.proposed_action)}</p>`:''}<div class="stack">${messages.map(m=>`<article class="message ${m.direction==='out'?'out':'in'}"><small>${esc(m.from_address)} · ${date(m.created_at)}</small><div>${esc(m.body)}</div></article>`).join('')}</div>`}catch(err){showError(err)}});
+      }
+      async function knowledge() {
+        const entries=await api('/knowledge-base'); let selected=null;
+        shell(`<div class="split"><nav class="panel entries" id="entries" style="display:block;border:0;margin:0">${entries.map(x=>`<button class="entry" data-id="${x.id}"><span class="muted">${esc(x.section)}</span><br>${esc(x.title)}</button>`).join('')||'<p class="muted">Knowledge base is empty.</p>'}</nav><section id="editor" class="panel muted">Select an entry to edit.</section></div>`);
+        app.querySelectorAll('#entries [data-id]').forEach(b=>b.onclick=()=>{selected=entries.find(x=>String(x.id)===b.dataset.id);app.querySelector('#editor').classList.remove('muted');app.querySelector('#editor').innerHTML=`<form id="edit" class="stack"><p class="muted">${esc(selected.section)}</p><label>Title<input name="title" value="${esc(selected.title)}" required></label><label>Content<textarea name="content" required>${esc(selected.content)}</textarea></label><div class="row"><button class="primary">Save changes</button><span id="saved" class="muted"></span></div></form>`;app.querySelector('#edit').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.currentTarget);try{await api(`/knowledge-base/${selected.id}`,{method:'PUT',body:JSON.stringify({title:f.get('title'),content:f.get('content')})});document.querySelector('#saved').textContent='Saved';selected.title=f.get('title');selected.content=f.get('content');b.innerHTML=`<span class="muted">${esc(selected.section)}</span><br>${esc(selected.title)}`}catch(err){showError(err)}}});
+      }
+      function showError(err){const el=document.querySelector('#error');if(el)el.textContent=err.message||String(err)}
+      async function render(){if(!login){showLogin();return}try{if(tab==='events')await events();else if(tab==='tickets')await tickets();else await knowledge()}catch(err){showLogin(err.message)}}
+      render();
+    </script>
+  </body>
+</html>

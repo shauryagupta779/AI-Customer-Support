@@ -2,7 +2,7 @@
 
 An email support assistant for Harbor & Pine, a home and outdoor store that sells through Amazon. It polls a Gmail inbox, classifies each new message, answers questions covered by a product and policy knowledge base, and hands sensitive or unsupported cases to a human colleague.
 
-The application is an early backend prototype. It has a Gmail polling worker and a small FastAPI health endpoint. It does not include a customer support dashboard or a deployed service configuration.
+The application includes a Gmail polling worker, a FastAPI API, a protected admin dashboard, and Docker Compose configuration for running the API and worker as separate services.
 
 ## How it works
 
@@ -20,12 +20,14 @@ For escalated cases, the system sends the customer an acknowledgement and adds t
 - Gmail API access using OAuth refresh-token credentials; the app creates `ai-processed` and `needs-human` labels when needed.
 - Inbox polling, message/thread retrieval, reply formatting, quoted-text removal, attachment detection, and reply sending.
 - Guards against replying to the account's own mail, sent messages, and automated/bulk/list mail.
-- AI classification and structured reply generation using configurable Pydantic AI models. The checked-in defaults use Anthropic models.
+- AI classification and structured reply generation using configurable Pydantic AI models. The current defaults use Gemini through Google AI Studio.
 - Human-escalation rules for refund requests, order-status questions, angry or abusive messages, requests for a person, safety concerns, legal threats, attachments, prompt injection, and unsupported topics.
 - Knowledge base content covering brand voice, escalation rules, paddle boards, shelving, returns and warranty, and shipping.
 - Deterministic next-step rules for reported product issues, including paddle-board valve checks and shelving part details.
 - Postgres schema and migration for events, tickets, messages, and knowledge base entries, with a script to load the Markdown knowledge base.
 - A FastAPI `GET /health` endpoint.
+- A password-protected admin dashboard for viewing processing events and tickets, reading message history, editing knowledge-base entries, and manually polling Gmail.
+- A Docker image and Compose setup for the API and always-on poller.
 - A set of 18 golden email evaluation cases and a command-line evaluation runner.
 - Helper scripts for Gmail OAuth setup, a Gmail connectivity/send check, and trying the decision pipeline.
 
@@ -35,18 +37,18 @@ For escalated cases, the system sends the customer an acknowledgement and adds t
 - [uv](https://docs.astral.sh/uv/)
 - A Gmail account and Google Cloud OAuth client with the Gmail API enabled
 - A Postgres database; the repository includes a Supabase local configuration and SQL migration
-- An Anthropic API key, or credentials and a compatible model provider for the configured Pydantic AI models
+- A Gemini API key, or credentials for another configured Pydantic AI provider
 
 ## Local setup
 
-Install dependencies and create a local environment file:
+Install dependencies and create a local environment file if you do not already have one:
 
 ```bash
-uv sync
+uv sync --locked
 cp .env.example .env
 ```
 
-Fill in `.env` with the Google OAuth client ID and secret, a Gmail refresh token, the Postgres connection string, and the Anthropic API key. Keep `.env` and `credentials.json` private; both are ignored by Git.
+Fill in `.env` with the Google OAuth client ID and secret, a Gmail refresh token, the Postgres connection string, and a model provider API key. The current defaults use Gemini through Google AI Studio (`GOOGLE_API_KEY`). Keep `.env` and `credentials.json` private; both are ignored by Git.
 
 To obtain a refresh token, create/download an OAuth client JSON file named `credentials.json` in the repository root, enable the Gmail API in its Google Cloud project, then run:
 
@@ -74,13 +76,13 @@ uv run python -m app.poller
 
 The poll interval is controlled by `POLL_INTERVAL_SECONDS`. The code default is 60 seconds; `.env.example` sets it to 30 seconds.
 
-Start the health API in a separate terminal:
+Start the dashboard/API in a separate terminal:
 
 ```bash
 uv run fastapi run app/main.py
 ```
 
-Check `GET /health` on the API's local address. The API currently exposes only this health check; it is not a ticket management API.
+Open the local API address printed by FastAPI. The dashboard requires `DASHBOARD_USERNAME` and a non-empty `DASHBOARD_PASSWORD` in `.env`. `/health` remains available without login; dashboard API routes require Basic authentication.
 
 Run the golden email evaluations with configured database and model credentials:
 
@@ -88,7 +90,7 @@ Run the golden email evaluations with configured database and model credentials:
 uv run python -m evals.run_evals
 ```
 
-These evaluations call the live configured models and database-backed knowledge tools. They may incur model API costs. The checked-in cases and runner are implemented; no claim is made here that they have been run successfully in a deployed environment.
+These evaluations call the live configured models and database-backed knowledge tools. They use model API quota. See [readme_test.md](readme_test.md) for local setup, evaluation commands, and Gmail testing instructions.
 
 ## What remains to do
 
@@ -100,17 +102,32 @@ These evaluations call the live configured models and database-backed knowledge 
 - Add operational safeguards for rate limits, backoff, stuck `processing` events, concurrent workers, and recovery after a send succeeds but database persistence fails.
 - Decide how escalated threads are assigned and closed. Today the label stops further automatic handling while it remains on the thread, but no agent workflow is provided.
 - Review data retention, access controls, database backups, and handling of personal data in stored email bodies and model requests. The migration enables row-level security but does not define policies; the app currently connects directly to Postgres.
-- Reconcile configuration gaps: `DASHBOARD_USERNAME` and `DASHBOARD_PASSWORD` are present in settings/example configuration, but no dashboard or authenticated application routes exist.
+- Use a long, unique `DASHBOARD_PASSWORD`. The dashboard API uses HTTP Basic authentication and should only be exposed over HTTPS or through an SSH tunnel.
 
 ### Deployment work
 
-- Choose a host for the long-running poller and a host/process for the FastAPI health endpoint, or decide whether the health endpoint should be deployed at all. They are separate processes today.
+- Choose an always-on host for the poller. Vercel Functions can host request-driven FastAPI endpoints, but they do not keep the current infinite polling loop alive. The free Hobby cron schedule is also too infrequent for the configured 30-second polling interval.
 - Provision production Postgres/Supabase, apply migrations, load the knowledge base, configure TLS and network access, and add suitable database roles and row-level security policies.
 - Store OAuth credentials, refresh token, database URL, and model API key in the host's secret manager; do not put secrets in source control or container images.
 - Configure Google OAuth consent and production access for the Gmail account, and verify refresh-token validity and required Gmail API permissions.
-- Add a production process/container definition, dependency/build workflow, deployment pipeline, restart policy, health checks, structured logs, alerting, and monitoring for poller failures and processing latency.
+- Add a deployment pipeline, structured logs, alerting, and monitoring for poller failures and processing latency.
 - Test a staged deployment with a non-production mailbox, then document rollback and credential rotation procedures before enabling the live support inbox.
-- Add deployment instructions and environment-specific configuration once a hosting platform and deployment topology are selected.
+
+### Docker deployment
+
+The Compose file starts the API and Gmail poller separately from one image. The API is bound to the server's loopback interface; access it with an SSH tunnel:
+
+```bash
+docker compose up -d --build
+docker compose ps
+docker compose logs -f poller
+```
+
+The server needs Docker Compose and a private `.env` beside `docker-compose.yml`. For a VPS, expose SSH only to your IP, keep the API port closed to the public internet, and tunnel with `ssh -L 8080:localhost:8080 <deploy-user>@<server-ip>`. Then open `http://localhost:8080` on your computer.
+
+Vercel can deploy the FastAPI app as serverless functions, but it cannot run `docker-compose.yml` or the current persistent poll loop. On Vercel you can host the dashboard/API and use its **Check inbox now** action, but continuous polling still needs an always-on worker. A scheduled Vercel Hobby job is not a substitute for 30-second polling.
+
+For Vercel, import this GitHub repository as a project, keep the project root at the repository root, and add these environment variables in **Project → Settings → Environment Variables**: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN`, `DATABASE_URL`, `DASHBOARD_USERNAME`, `DASHBOARD_PASSWORD`, `CLASSIFIER_MODEL`, `AGENT_MODEL`, and the model provider key. Apply the Supabase migration and seed the knowledge base before opening the dashboard. Deploy and use the generated HTTPS URL. Do not set Vercel's Build Command to Docker Compose; Vercel builds the FastAPI app as a Python Function. Its Hobby functions have a bounded request duration, so `/api/poll` may time out if the inbox contains many messages. The Docker Compose deployment remains the right fit for a continuous Gmail worker.
 
 ## Project layout
 
